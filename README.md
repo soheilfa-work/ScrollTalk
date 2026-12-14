@@ -4,6 +4,9 @@ A scroll-driven chat between Nia and Jules about technology that might actually 
 
 The motion follows [Codegrid’s GSAP FAQ](https://www.youtube.com/watch?v=zs0OH5Nz_jY). Nia is the blue bubble on the left. Jules is the yellow one on the right.
 
+live demo:
+https://scroll-talk.vercel.app/
+
 ## Run
 
 ```bash

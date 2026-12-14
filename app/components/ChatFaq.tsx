@@ -2,13 +2,10 @@
 
 import { useEffect, useRef } from "react";
 import gsap from "gsap";
-import { ScrollTrigger } from "gsap/ScrollTrigger";
 import Lenis from "lenis";
 import { chat } from "../data/chat";
 import "../chat-faq.css";
 import "lenis/dist/lenis.css";
-
-gsap.registerPlugin(ScrollTrigger);
 
 const COLLAPSED = 64;
 
@@ -41,9 +38,10 @@ export function ChatFaq() {
       }
 
       lenis = new Lenis({ autoRaf: false });
-      lenis.on("scroll", ScrollTrigger.update);
       gsap.ticker.add(onTick);
       gsap.ticker.lagSmoothing(0);
+
+      const syncs: Array<() => void> = [];
 
       const ctx = gsap.context(() => {
         const rows = gsap.utils.toArray<HTMLElement>(".row", root);
@@ -76,21 +74,16 @@ export function ChatFaq() {
             scale: 0,
           });
 
-          let collapseWhenDone = false;
-
-          const enterTl = gsap.timeline({ paused: true });
-          enterTl.to(message, {
-            scale: 1,
-            duration: 0.45,
-            ease: "back.out(1.7)",
-          });
+          let phase: "closed" | "dot" | "open" = "closed";
+          let dot: "hidden" | "showing" | "shown" | "hiding" = "hidden";
+          let collapseAfterExpand = false;
 
           const expandTl = gsap.timeline({
             paused: true,
             onReverseComplete: () => {
-              if (!collapseWhenDone) return;
-              collapseWhenDone = false;
-              enterTl.reverse();
+              if (!collapseAfterExpand) return;
+              collapseAfterExpand = false;
+              hideDot();
             },
           });
 
@@ -126,49 +119,114 @@ export function ChatFaq() {
               "-=0.25",
             );
 
-          ScrollTrigger.create({
-            trigger: row,
-            start: "top 85%",
-            onEnter: () => {
-              collapseWhenDone = false;
-              enterTl.play();
-            },
-            onLeaveBack: () => {
-              if (expandTl.progress() > 0) {
-                collapseWhenDone = true;
-                return;
-              }
-              enterTl.reverse();
-            },
-          });
+          const showDot = () => {
+            if (dot === "showing" || dot === "shown") return;
+            dot = "showing";
+            ctx.add(() => {
+              gsap.to(message, {
+                scale: 1,
+                duration: 0.45,
+                ease: "back.out(1.7)",
+                overwrite: "auto",
+                onComplete: () => {
+                  if (dot === "showing") dot = "shown";
+                },
+              });
+            });
+          };
 
-          ScrollTrigger.create({
-            trigger: row,
-            start: "top 75%",
-            onEnter: () => {
-              collapseWhenDone = false;
-              expandTl.play();
-            },
-            onLeaveBack: () => {
-              expandTl.reverse();
-            },
+          const hideDot = () => {
+            if (dot === "hiding" || dot === "hidden") return;
+            dot = "hiding";
+            ctx.add(() => {
+              gsap.to(message, {
+                scale: 0,
+                duration: 0.3,
+                ease: "power2.in",
+                overwrite: "auto",
+                onComplete: () => {
+                  if (dot === "hiding") dot = "hidden";
+                },
+              });
+            });
+          };
+
+          const openBubble = () => {
+            collapseAfterExpand = false;
+            expandTl.timeScale(1);
+            if (expandTl.reversed() || expandTl.progress() < 1) expandTl.play();
+          };
+
+          const closeBubble = () => {
+            if (expandTl.progress() === 0) return;
+            expandTl.timeScale(1.35);
+            if (!expandTl.reversed()) expandTl.reverse();
+          };
+
+          syncs.push(() => {
+            const top = row.getBoundingClientRect().top;
+            const view = window.innerHeight;
+            const enterLine = view * 0.85;
+            const expandLine = view * 0.75;
+            const slack = 16;
+
+            if (phase === "closed") {
+              if (top <= enterLine) phase = "dot";
+            } else if (top > enterLine + slack) {
+              phase = "closed";
+            }
+
+            if (phase === "dot" && top <= expandLine) phase = "open";
+            else if (phase === "open" && top > expandLine + slack) phase = "dot";
+
+            if (phase === "open") {
+              showDot();
+              openBubble();
+              return;
+            }
+
+            if (phase === "dot") {
+              showDot();
+              closeBubble();
+              return;
+            }
+
+            if (expandTl.progress() > 0) {
+              collapseAfterExpand = true;
+              closeBubble();
+              return;
+            }
+
+            collapseAfterExpand = false;
+            hideDot();
           });
         });
       }, root);
 
-      list.classList.add("is-ready");
-      ScrollTrigger.refresh();
+      const syncAll = () => {
+        if (cancelled) return;
+        syncs.forEach((sync) => sync());
+      };
 
-      return ctx;
+      lenis.on("scroll", syncAll);
+      window.addEventListener("resize", syncAll);
+      list.classList.add("is-ready");
+      syncAll();
+
+      return () => {
+        window.removeEventListener("resize", syncAll);
+        ctx.revert();
+      };
     };
 
-    let ctx: gsap.Context | undefined;
+    let release: (() => void) | undefined;
 
     const start = async () => {
       if (document.fonts?.ready) {
         await document.fonts.ready;
       }
-      ctx = setup();
+      if (cancelled) return;
+      release = setup();
     };
 
     void start();
@@ -178,7 +236,7 @@ export function ChatFaq() {
       root.querySelectorAll<HTMLElement>(".row").forEach((row) => {
         row.style.minHeight = "";
       });
-      ctx?.revert();
+      release?.();
       gsap.ticker.remove(onTick);
       lenis?.destroy();
     };
@@ -186,14 +244,19 @@ export function ChatFaq() {
 
   return (
     <main className="chat-page" ref={rootRef}>
+      <div className="status-bar">
+        <span>scrolltalk</span>
+        <span>tty/2027</span>
+        <span className="status-live">live</span>
+      </div>
       <section className="panel intro">
-        <p className="eyebrow">Upcoming tech · 2027</p>
+        <p className="eyebrow">~/thread · 2027</p>
         <h1>Scroll the thread.</h1>
         <p className="lede">
           Nia and Jules are texting about the technology that might actually
           show up in 2027. Keep scrolling and the chat types itself.
         </p>
-        <p className="scroll-cue">Scroll</p>
+        <p className="scroll-cue">scroll --follow</p>
       </section>
 
       <section
@@ -238,7 +301,7 @@ export function ChatFaq() {
       </section>
 
       <section className="panel outro">
-        <p className="eyebrow">End of thread</p>
+        <p className="eyebrow">exit 0</p>
         <h1>See you in 2027.</h1>
         <p className="lede">
           The tools will get new names. The useful skill is knowing what to hand
